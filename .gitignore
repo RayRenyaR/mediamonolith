@@ -1,0 +1,30 @@
+# cache y compilados de python
+__pycache__/
+*.py[cod]
+*$py.class
+
+# entornos virtuales
+venv/
+.venv/
+env/
+
+# configuracion local del usuario y carpetas de salida generadas
+config.json
+convertido/
+
+# empaquetado y compilacion
+dist/
+build/
+*.spec
+*.egg-info/
+
+# archivos temporales y del sistema
+*.tmp
+*.temp
+*.bak
+*.part
+*.ytdl
+.*.__tmp_*
+.*.__norm_*
+.DS_Store
+Thumbs.db
