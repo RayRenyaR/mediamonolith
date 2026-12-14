@@ -17,6 +17,8 @@ from core.base_tool import (
 )
 from core.ffmpeg_runner import FFmpegNotFoundError, run_ffmpeg
 from core.file_manager import OutputResolver
+# importa el conjunto centralizado de formatos de video soportados
+from core.formats import VIDEO_EXTENSIONS
 
 
 # mapa de codecs de salida compatibles con cada contenedor de video
@@ -147,7 +149,8 @@ class VideoCropTrimTool(BaseTool):
     )
     category = ToolCategory.VIDEO
     mode = ToolMode.PER_FILE
-    accepted_extensions = (".mp4", ".mkv", ".mov", ".avi", ".webm")
+    # acepta todas las extensiones de video definidas en core/formats.py
+    accepted_extensions = VIDEO_EXTENSIONS
     parameters = (
         ParamSpec(
             key="apply_crop",
@@ -261,11 +264,13 @@ class VideoCropTrimTool(BaseTool):
                 return result
 
             progress_callback(index - 1, total, f"Recortando video ({index}/{total}): {src.name}")
+            # conserva el contenedor si tiene perfil propio o exporta a mp4 para formatos heredados
             ext = src.suffix.lower()
-            codec_args = _VIDEO_CODEC_MAP.get(ext, _VIDEO_CODEC_MAP[".mp4"])
+            out_ext = ext if ext in _VIDEO_CODEC_MAP else ".mp4"
+            codec_args = _VIDEO_CODEC_MAP[out_ext]
 
             try:
-                with output_resolver.output_for(src, ext, suffix=suffix) as target:
+                with output_resolver.output_for(src, out_ext, suffix=suffix) as target:
                     # construye un unico comando ffmpeg que combina corte temporal y filtro crop
                     args: list[str] = ["-i", str(src)]
                     if start_sec is not None and start_sec > 0.0:

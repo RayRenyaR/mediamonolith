@@ -18,6 +18,10 @@ from core.base_tool import (
     ToolResult,
 )
 from core.file_manager import OutputResolver
+# importa extensiones centralizadas de imagen y habilita soporte opcional pillow_heif
+from core.formats import IMAGE_EXTENSIONS, register_pillow_heif
+
+register_pillow_heif()
 
 
 def _rgba_to_gif_frame(frame: Image.Image, *, reserve_transparency: bool) -> Image.Image:
@@ -77,7 +81,8 @@ class ImgToAnimTool(BaseTool):
     )
     category = ToolCategory.IMAGE
     mode = ToolMode.BATCH
-    accepted_extensions = (".png", ".jpg", ".jpeg", ".webp", ".bmp")
+    # acepta todas las extensiones de imagen definidas en core/formats.py
+    accepted_extensions = IMAGE_EXTENSIONS
     parameters = (
         ParamSpec(
             key="format",

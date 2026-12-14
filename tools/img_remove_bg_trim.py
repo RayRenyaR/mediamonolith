@@ -20,6 +20,10 @@ from core.base_tool import (
     ToolResult,
 )
 from core.file_manager import OutputResolver
+# importa extensiones centralizadas de imagen y habilita soporte opcional pillow_heif
+from core.formats import IMAGE_EXTENSIONS, register_pillow_heif
+
+register_pillow_heif()
 
 _MAX_RGB_DISTANCE = math.sqrt(255.0**2 * 3.0)
 
@@ -47,7 +51,8 @@ class ImgRemoveBgTrimTool(BaseTool):
     )
     category = ToolCategory.IMAGE
     mode = ToolMode.PER_FILE
-    accepted_extensions = (".png", ".webp", ".jpg", ".jpeg", ".bmp")
+    # acepta todas las extensiones de imagen definidas en core/formats.py
+    accepted_extensions = IMAGE_EXTENSIONS
     parameters = (
         ParamSpec(
             key="bg_color",

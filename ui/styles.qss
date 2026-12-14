@@ -77,6 +77,15 @@ QPushButton#SidebarButton:checked {
     font-weight: 600;
 }
 
+/* resalta la seccion del sidebar mientras se arrastran archivos encima */
+QPushButton#SidebarButton[dragHover="true"] {
+    background-color: {{accent_soft}};
+    border: 1px dashed {{accent_border}};
+    border-left: 3px solid {{accent_border}};
+    color: {{text_primary}};
+    font-weight: 600;
+}
+
 /* tarjetas y paneles principales */
 QFrame#PanelCard,
 QFrame#SubPanelCard,

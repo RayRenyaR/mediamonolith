@@ -17,6 +17,8 @@ from core.base_tool import (
 )
 from core.ffmpeg_runner import FFmpegNotFoundError, run_ffmpeg
 from core.file_manager import OutputResolver
+# importa el conjunto centralizado de formatos de video soportados
+from core.formats import VIDEO_EXTENSIONS
 
 
 # mapa de codecs recomendados por contenedor de video destino
@@ -92,7 +94,8 @@ class VideoConvertTool(BaseTool):
     )
     category = ToolCategory.VIDEO
     mode = ToolMode.PER_FILE
-    accepted_extensions = (".mp4", ".mkv", ".mov", ".avi", ".webm")
+    # acepta todas las extensiones de video definidas en core/formats.py
+    accepted_extensions = VIDEO_EXTENSIONS
     parameters = (
         ParamSpec(
             key="format",

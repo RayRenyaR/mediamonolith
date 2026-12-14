@@ -34,6 +34,13 @@ from PySide6.QtWidgets import (
 from core.base_tool import BaseTool, ParamSpec, ParamType, ToolCategory, ToolResult
 from core.config import ConfigManager, open_in_file_explorer
 from core.file_manager import OutputMode
+# importa conjuntos centralizados de extensiones y generador de filtros para qfiledialog
+from core.formats import (
+    IMAGE_EXTENSIONS_SET,
+    VIDEO_EXTENSIONS_SET,
+    VIDEO_TO_AUDIO_EXTENSIONS_SET,
+    build_file_dialog_filter,
+)
 from core.registry import ToolRegistry
 from core.worker import TaskWorker
 from ui.icons import make_icon
@@ -123,8 +130,6 @@ class MediaWorkspace(QWidget):
     """vista base reutilizable que integra lista visual, vista previa, herramientas y ejecucion."""
 
     output_mode_changed = Signal(str)
-    # reenvia archivos soltados a la ventana principal para auto-enrutamiento inteligente
-    external_files_dropped = Signal(list)
 
     def __init__(
         self,
@@ -234,8 +239,8 @@ class MediaWorkspace(QWidget):
         self._file_list.files_changed.connect(self._on_files_changed)
         self._file_list.unsupported_dropped.connect(self._on_unsupported_dropped)
         self._file_list.currentItemChanged.connect(self._on_current_file_changed)
-        self._file_list.set_delegate_external_drops(True)
-        self._file_list.external_files_dropped.connect(self.external_files_dropped.emit)
+        # acepta drops directo en la pestana activa sin redirigir automaticamente por extension
+        self._file_list.set_delegate_external_drops(False)
         layout.addWidget(self._file_list, stretch=1)
 
         # fila compacta de botones para agregar y administrar elementos de la lista
@@ -480,11 +485,8 @@ class MediaWorkspace(QWidget):
             self._toggle_log_btn.setChecked(True)
 
     def _build_file_dialog_filter(self) -> str:
-        """genera el filtro de extensiones para el dialogo de abrir archivos."""
-        if not self.allowed_extensions:
-            return "Todos los archivos (*.*)"
-        patterns = " ".join(f"*{ext}" for ext in sorted(self.allowed_extensions))
-        return f"Archivos de {self.section_title} ({patterns});;Todos los archivos (*.*)"
+        """genera el filtro de extensiones para el dialogo de abrir archivos usando core/formats.py."""
+        return build_file_dialog_filter(self.section_title, self.allowed_extensions)
 
     def _on_add_files(self) -> None:
         files, _ = QFileDialog.getOpenFileNames(
@@ -530,8 +532,8 @@ class MediaWorkspace(QWidget):
 
         self._refresh_tools()
 
-    def add_external_files(self, paths: list[Path]) -> int:
-        """agrega archivos recibidos desde otro modulo como descargas y refresca la vista."""
+    def add_external_files(self, paths: list[Path], source_label: str | None = None) -> int:
+        """agrega archivos recibidos desde el sidebar o descargas en esta vista sin cambiar de pestana."""
         added, rejected = self._file_list.add_paths(paths)
         if rejected > 0:
             self._on_unsupported_dropped(rejected)
@@ -539,9 +541,14 @@ class MediaWorkspace(QWidget):
             self._on_files_changed()
             # selecciona el ultimo archivo recien agregado para mostrar su vista previa
             self._file_list.setCurrentRow(self._file_list.count() - 1)
-            self._status_label.setText(
-                f"Se agregaron {added} archivo(s) desde Descargas."
-            )
+            if source_label:
+                self._status_label.setText(
+                    f"Se agregaron {added} archivo(s) desde {source_label}."
+                )
+            else:
+                self._status_label.setText(
+                    f"Se cargaron {added} archivo(s) en {self.section_title}."
+                )
         return added
 
     def _on_current_file_changed(self, current, _previous) -> None:
@@ -1228,7 +1235,8 @@ class ImageWorkspace(MediaWorkspace):
             section_title="Imagenes",
             category=ToolCategory.IMAGE,
             media_kind="image",
-            base_extensions={".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".tif", ".tiff"},
+            # usa todas las extensiones de imagen centralizadas en core/formats.py
+            base_extensions=set(IMAGE_EXTENSIONS_SET),
             registry=registry,
             probe_service=probe_service,
             config_manager=config_manager,
@@ -1250,7 +1258,8 @@ class VideoWorkspace(MediaWorkspace):
             section_title="Video",
             category=ToolCategory.VIDEO,
             media_kind="video",
-            base_extensions={".mp4", ".mov", ".mkv", ".avi", ".webm", ".m4v", ".wmv", ".flv"},
+            # usa todas las extensiones de video centralizadas en core/formats.py
+            base_extensions=set(VIDEO_EXTENSIONS_SET),
             registry=registry,
             probe_service=probe_service,
             config_manager=config_manager,
@@ -1272,7 +1281,8 @@ class AudioWorkspace(MediaWorkspace):
             section_title="Audio",
             category=ToolCategory.AUDIO,
             media_kind="audio",
-            base_extensions={".mp3", ".wav", ".ogg", ".flac", ".aac", ".m4a", ".opus", ".wma"},
+            # incluye audio y video centralizados para permitir extraccion y edicion directa de pistas
+            base_extensions=set(VIDEO_TO_AUDIO_EXTENSIONS_SET),
             registry=registry,
             probe_service=probe_service,
             config_manager=config_manager,

@@ -20,6 +20,10 @@ from core.base_tool import (
     ToolResult,
 )
 from core.file_manager import OutputResolver
+# importa extensiones centralizadas de imagen y habilita soporte opcional pillow_heif
+from core.formats import IMAGE_EXTENSIONS, register_pillow_heif
+
+register_pillow_heif()
 
 
 # distancia euclidiana maxima posible en el espacio rgb (0..255 en 3 canales)
@@ -52,7 +56,8 @@ class ImgKeepColorTool(BaseTool):
     )
     category = ToolCategory.IMAGE
     mode = ToolMode.PER_FILE
-    accepted_extensions = (".png", ".webp", ".jpg", ".jpeg", ".bmp")
+    # acepta todas las extensiones de imagen definidas en core/formats.py
+    accepted_extensions = IMAGE_EXTENSIONS
     parameters = (
         ParamSpec(
             key="target_color",

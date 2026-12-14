@@ -14,6 +14,8 @@ import uuid
 from PySide6.QtCore import QThread, Signal
 
 from .ffmpeg_runner import FFmpegNotFoundError, find_ffmpeg, run_ffmpeg
+# importa el conjunto centralizado de imagenes para filtrar miniaturas en descargas de audio
+from .formats import IMAGE_EXTENSIONS_SET
 
 
 class _DownloadCancelledError(Exception):
@@ -296,7 +298,8 @@ class DownloadWorker(QThread):
                     continue
             if not path.is_file():
                 continue
-            if path.suffix.lower() in (".jpg", ".jpeg", ".webp", ".png") and self.config.download_type == "audio":
+            # descarta miniaturas de imagen cuando la descarga solicitada es solo audio
+            if path.suffix.lower() in IMAGE_EXTENSIONS_SET and self.config.download_type == "audio":
                 continue
             try:
                 resolved = path.resolve()

@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 
-from PySide6.QtCore import QSize, Qt
-from PySide6.QtGui import QDragEnterEvent, QDragMoveEvent, QDropEvent
+from PySide6.QtCore import QPoint, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QDragEnterEvent, QDragLeaveEvent, QDragMoveEvent, QDropEvent
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
@@ -22,6 +23,8 @@ from PySide6.QtWidgets import (
 )
 
 from core.config import ConfigManager
+# importa los conjuntos centralizados de formatos para auto-enrutar drag and drop
+from core.formats import AUDIO_EXTENSIONS_SET, IMAGE_EXTENSIONS_SET, VIDEO_EXTENSIONS_SET
 from core.registry import ToolRegistry
 from ui.icons import make_icon
 from ui.themes import THEME_ORDER, THEMES, get_theme, render_stylesheet
@@ -36,10 +39,139 @@ from ui.views.media_workspace import (
 )
 
 
-# extensiones principales usadas para detectar automaticamente la pestana destino al arrastrar
-_IMAGE_ROUTE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".tif", ".tiff"}
-_VIDEO_ROUTE_EXTS = {".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v", ".wmv", ".flv"}
-_AUDIO_ROUTE_EXTS = {".mp3", ".wav", ".ogg", ".flac", ".aac", ".m4a", ".opus", ".wma"}
+# conjuntos centralizados de core/formats.py usados solo como ayuda de clasificacion visual
+_IMAGE_ROUTE_EXTS = IMAGE_EXTENSIONS_SET
+_VIDEO_ROUTE_EXTS = VIDEO_EXTENSIONS_SET
+_AUDIO_ROUTE_EXTS = AUDIO_EXTENSIONS_SET
+
+# retardo en milisegundos para cambiar de pestana al mantener el arrastre sobre el sidebar
+_SIDEBAR_HOVER_SWITCH_MS = 400
+
+
+class SidebarNavContainer(QWidget):
+    """contenedor de botones de seccion del sidebar con hover-switch y drop directo."""
+
+    # se emite cuando el cursor permanece arrastrando sobre otra seccion el tiempo del timer
+    section_hover_triggered = Signal(int)
+    # se emite cuando el usuario suelta archivos directamente encima de una seccion del sidebar
+    files_dropped_on_section = Signal(int, list)
+
+    def __init__(
+        self,
+        active_index_getter: Callable[[], int],
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self._active_index_getter = active_index_getter
+        self._buttons_by_index: list[tuple[int, QPushButton]] = []
+        self._hovered_index: int | None = None
+        self._pending_index: int | None = None
+
+        # habilita drops sobre el area de secciones del sidebar para detectar hover-switch
+        self.setAcceptDrops(True)
+
+        self._layout = QVBoxLayout(self)
+        self._layout.setContentsMargins(0, 0, 0, 0)
+        self._layout.setSpacing(6)
+
+        # temporizador de disparo unico para evitar cambios accidentales al cruzar rapido el sidebar
+        self._hover_timer = QTimer(self)
+        self._hover_timer.setSingleShot(True)
+        self._hover_timer.setInterval(_SIDEBAR_HOVER_SWITCH_MS)
+        self._hover_timer.timeout.connect(self._on_hover_timeout)
+
+    def add_section_button(self, page_index: int, button: QPushButton) -> None:
+        """agrega un boton de seccion al contenedor asegurando que los eventos drag suban aqui."""
+        # mantiene acceptdrops desactivado en el boton hijo para recibir coordenadas continuas en el contenedor
+        button.setAcceptDrops(False)
+        self._buttons_by_index.append((page_index, button))
+        self._layout.addWidget(button)
+
+    def _index_at_pos(self, pos: QPoint) -> int | None:
+        """detecta bajo que boton de seccion del sidebar se encuentra el cursor."""
+        for page_index, button in self._buttons_by_index:
+            if button.geometry().contains(pos):
+                return page_index
+        return None
+
+    def _set_hovered_index(self, target_index: int | None) -> None:
+        """actualiza el resaltado visual draghover del boton objetivo en el sidebar."""
+        if target_index == self._hovered_index:
+            return
+        self._hovered_index = target_index
+        for page_index, button in self._buttons_by_index:
+            is_target = target_index is not None and page_index == target_index
+            if bool(button.property("dragHover")) != is_target:
+                button.setProperty("dragHover", is_target)
+                button.style().unpolish(button)
+                button.style().polish(button)
+                button.update()
+
+    def _clear_drag_state(self) -> None:
+        """detiene el temporizador y limpia cualquier resaltado visual del sidebar."""
+        self._hover_timer.stop()
+        self._pending_index = None
+        self._set_hovered_index(None)
+
+    def _handle_drag_position(self, pos: QPoint) -> None:
+        """evalua la seccion bajo el cursor y programa el cambio de pestana si difiere de la actual."""
+        target_index = self._index_at_pos(pos)
+        self._set_hovered_index(target_index)
+
+        if target_index is None or target_index == self._active_index_getter():
+            # si sale de los botones o ya esta en la seccion activa, cancela cualquier cambio pendiente
+            self._hover_timer.stop()
+            self._pending_index = None
+            return
+
+        if target_index != self._pending_index:
+            # cambia de seccion al mantener el arrastre sobre un item distinto del sidebar
+            self._pending_index = target_index
+            self._hover_timer.start(_SIDEBAR_HOVER_SWITCH_MS)
+
+    def _on_hover_timeout(self) -> None:
+        """cambia a la seccion pendiente al cumplirse el tiempo del temporizador de hover."""
+        if self._pending_index is None:
+            return
+        target_index = self._pending_index
+        self._pending_index = None
+        if target_index != self._active_index_getter():
+            self.section_hover_triggered.emit(target_index)
+
+    def dragEnterEvent(self, event: QDragEnterEvent) -> None:
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+            self._handle_drag_position(event.position().toPoint())
+            return
+        event.ignore()
+
+    def dragMoveEvent(self, event: QDragMoveEvent) -> None:
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+            self._handle_drag_position(event.position().toPoint())
+            return
+        event.ignore()
+
+    def dragLeaveEvent(self, event: QDragLeaveEvent) -> None:
+        self._clear_drag_state()
+        super().dragLeaveEvent(event)
+
+    def dropEvent(self, event: QDropEvent) -> None:
+        target_index = self._index_at_pos(event.position().toPoint())
+        if target_index is None:
+            target_index = self._hovered_index
+        self._clear_drag_state()
+
+        if event.mimeData().hasUrls() and target_index is not None:
+            raw_paths = [
+                Path(url.toLocalFile())
+                for url in event.mimeData().urls()
+                if url.isLocalFile()
+            ]
+            event.acceptProposedAction()
+            self.files_dropped_on_section.emit(target_index, raw_paths)
+            return
+        event.ignore()
 
 
 class MainWindow(QMainWindow):
@@ -59,7 +191,7 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("Media Monolith")
         self.resize(1240, 800)
         self.setMinimumSize(960, 620)
-        # habilita arrastrar y soltar en cualquier parte de la ventana para auto-enrutamiento
+        # habilita arrastrar y soltar en la ventana para agregar archivos a la seccion activa
         self.setAcceptDrops(True)
 
         self._workspaces: list[MediaWorkspace] = []
@@ -91,10 +223,9 @@ class MainWindow(QMainWindow):
             self._video_workspace,
             self._audio_workspace,
         ]
-        # sincroniza el modo de salida y conecta el auto-enrutamiento de archivos soltados
+        # sincroniza el modo de salida entre secciones sin auto-enrutar drops por extension
         for ws in self._workspaces:
             ws.output_mode_changed.connect(self._on_output_mode_changed)
-            ws.external_files_dropped.connect(self.route_dropped_paths)
 
         # contenedor derecho que cambia de vista segun el boton activo del sidebar
         self._stack = QStackedWidget()
@@ -131,10 +262,13 @@ class MainWindow(QMainWindow):
         nav_header.setObjectName("SidebarSectionHeader")
         layout.addWidget(nav_header)
 
-        # grupo exclusivo de botones con iconos svg minimalistas
+        # grupo exclusivo de botones con iconos svg dentro del contenedor con hover-switch
         self._nav_group = QButtonGroup(self)
         self._nav_group.setExclusive(True)
         self._nav_buttons: list[QPushButton] = []
+        self._sidebar_nav = SidebarNavContainer(self._stack.currentIndex)
+        self._sidebar_nav.section_hover_triggered.connect(self._switch_to_section)
+        self._sidebar_nav.files_dropped_on_section.connect(self._on_sidebar_files_dropped)
 
         sections = [
             ("Imagenes", 0),
@@ -150,7 +284,9 @@ class MainWindow(QMainWindow):
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             self._nav_group.addButton(btn, page_index)
             self._nav_buttons.append(btn)
-            layout.addWidget(btn)
+            self._sidebar_nav.add_section_button(page_index, btn)
+
+        layout.addWidget(self._sidebar_nav)
 
         self._nav_group.idClicked.connect(self._on_section_changed)
         # selecciona imagenes como vista inicial
@@ -227,7 +363,7 @@ class MainWindow(QMainWindow):
             ws.set_output_mode_value(mode_value)
 
     def _classify_media_kind(self, path: Path) -> str | None:
-        """determina la categoria multimedia principal de un archivo segun su extension."""
+        """helper de clasificacion por extension para avisos sin forzar cambios de pestana."""
         ext = path.suffix.lower()
         if ext in _IMAGE_ROUTE_EXTS:
             return "image"
@@ -237,74 +373,33 @@ class MainWindow(QMainWindow):
             return "audio"
         return None
 
-    def route_dropped_paths(self, raw_paths: list[Path]) -> dict[str, int]:
-        """clasifica archivos arrastrados en sus pestanas correspondientes y cambia a la pestana destino."""
+    def _switch_to_section(self, page_index: int) -> None:
+        """activa la seccion solicitada en el sidebar y en el qstackedwidget."""
+        if not (0 <= page_index < len(self._nav_buttons)):
+            return
+        if self._stack.currentIndex() == page_index:
+            self._nav_buttons[page_index].setChecked(True)
+            return
+        if self._stack.currentIndex() == 2 and page_index != 2:
+            self._audio_workspace.stop_media()
+        self._nav_buttons[page_index].setChecked(True)
+        self._stack.setCurrentIndex(page_index)
+
+    def _add_files_to_section(self, page_index: int, raw_paths: list[Path]) -> int:
+        """agrega archivos soltados directamente a la vista indicada sin cambiar de pestana."""
+        if not (0 <= page_index < len(self._workspaces)):
+            return 0
         expanded = _collect_files(raw_paths)
         if not expanded:
-            return {}
+            return 0
+        workspace = self._workspaces[page_index]
+        return workspace.add_external_files(expanded)
 
-        grouped: dict[str, list[Path]] = {"image": [], "video": [], "audio": []}
-        first_kind: str | None = None
-        unknown_count = 0
-
-        for file_path in expanded:
-            kind = self._classify_media_kind(file_path)
-            if kind is None:
-                unknown_count += 1
-                continue
-            if first_kind is None:
-                first_kind = kind
-            grouped[kind].append(file_path)
-
-        kind_to_target: dict[str, tuple[int, MediaWorkspace, str]] = {
-            "image": (0, self._image_workspace, "Imagenes"),
-            "video": (1, self._video_workspace, "Video"),
-            "audio": (2, self._audio_workspace, "Audio"),
-        }
-
-        added_by_kind: dict[str, int] = {}
-        for kind, files in grouped.items():
-            if not files:
-                continue
-            _, workspace, _ = kind_to_target[kind]
-            added = workspace.add_external_files(files)
-            if added > 0:
-                added_by_kind[kind] = added
-
-        # elige la pestana que recibio mas archivos (desempata con el primer archivo reconocido)
-        non_empty_kinds = [k for k, files in grouped.items() if files]
-        if non_empty_kinds:
-            target_kind = max(
-                non_empty_kinds,
-                key=lambda k: (len(grouped[k]), 1 if k == first_kind else 0),
-            )
-            target_idx, target_ws, target_label = kind_to_target[target_kind]
-            # cambia automaticamente a la pestana correspondiente al archivo arrastrado
-            if self._stack.currentIndex() != target_idx:
-                if self._stack.currentIndex() == 2 and target_idx != 2:
-                    self._audio_workspace.stop_media()
-                self._nav_buttons[target_idx].setChecked(True)
-                self._stack.setCurrentIndex(target_idx)
-
-            if len(non_empty_kinds) > 1:
-                summary_parts = [
-                    f"{len(grouped[k])} en {kind_to_target[k][2]}" for k in non_empty_kinds
-                ]
-                target_ws._status_label.setText(
-                    f"Archivos clasificados automaticamente: {', '.join(summary_parts)}."
-                )
-            elif target_kind in added_by_kind:
-                target_ws._status_label.setText(
-                    f"Se cargaron {added_by_kind[target_kind]} archivo(s) en {target_label}."
-                )
-
-            if unknown_count > 0:
-                target_ws._append_log(
-                    "AVISO",
-                    f"Se omitieron {unknown_count} archivo(s) con extension no soportada.",
-                )
-
-        return added_by_kind
+    def _on_sidebar_files_dropped(self, page_index: int, raw_paths: list[Path]) -> None:
+        """activa la seccion del sidebar donde se solto y carga ahi los archivos si aplica."""
+        self._switch_to_section(page_index)
+        if 0 <= page_index < len(self._workspaces):
+            self._add_files_to_section(page_index, raw_paths)
 
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:
         if event.mimeData().hasUrls():
@@ -319,13 +414,16 @@ class MainWindow(QMainWindow):
             event.ignore()
 
     def dropEvent(self, event: QDropEvent) -> None:
+        # respeta siempre la pestana activa del usuario y no cambia de seccion por extension
         if event.mimeData().hasUrls():
             raw_paths = [
                 Path(url.toLocalFile())
                 for url in event.mimeData().urls()
                 if url.isLocalFile()
             ]
-            self.route_dropped_paths(raw_paths)
+            current_index = self._stack.currentIndex()
+            if 0 <= current_index < len(self._workspaces):
+                self._add_files_to_section(current_index, raw_paths)
             event.acceptProposedAction()
             return
         event.ignore()
@@ -345,9 +443,8 @@ class MainWindow(QMainWindow):
             target_index = 2
             target_ws = self._audio_workspace
 
-        self._nav_buttons[target_index].setChecked(True)
-        self._stack.setCurrentIndex(target_index)
-        target_ws.add_external_files(paths)
+        self._switch_to_section(target_index)
+        target_ws.add_external_files(paths, source_label="Descargas")
 
     def _report_plugin_errors(self) -> None:
         """registra en la primera vista cualquier error ocurrido al descubrir plugins."""

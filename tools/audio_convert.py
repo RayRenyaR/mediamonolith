@@ -17,6 +17,8 @@ from core.base_tool import (
 )
 from core.ffmpeg_runner import FFmpegNotFoundError, run_ffmpeg
 from core.file_manager import OutputResolver
+# usa el registro centralizado para aceptar cualquier audio o video al extraer pistas
+from core.formats import VIDEO_TO_AUDIO_EXTENSIONS
 
 
 class AudioConvertTool(BaseTool):
@@ -27,21 +29,8 @@ class AudioConvertTool(BaseTool):
     )
     category = ToolCategory.AUDIO
     mode = ToolMode.PER_FILE
-    accepted_extensions = (
-        ".mp3",
-        ".wav",
-        ".ogg",
-        ".flac",
-        ".aac",
-        ".m4a",
-        ".opus",
-        ".wma",
-        ".mp4",
-        ".mov",
-        ".mkv",
-        ".avi",
-        ".webm",
-    )
+    # acepta todas las extensiones de audio y video centralizadas en core/formats.py
+    accepted_extensions = VIDEO_TO_AUDIO_EXTENSIONS
     parameters = (
         ParamSpec(
             key="format",

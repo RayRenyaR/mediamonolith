@@ -13,6 +13,11 @@ from PIL import Image, ImageOps
 from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPixmap
 
+# habilita lectura opcional de imagenes heic/heif en miniaturas y vista previa
+from core.formats import register_pillow_heif
+
+register_pillow_heif()
+
 
 # tamano estandar de miniatura para las filas de la lista visual
 THUMB_WIDTH = 64
@@ -294,8 +299,8 @@ def probe_media_file(path: Path, media_kind: str) -> MediaInfo:
                 info.width, info.height = img.size
                 info.format_label = (raw_img.format or ext_label).upper()
 
-                # genera una version reducida para previsualizacion rapida
-                preview_copy = img.copy()
+                # convierte modos especiales a rgba antes de escalar para evitar fallos en lanczos
+                preview_copy = img.convert("RGBA")
                 preview_copy.thumbnail(
                     (PREVIEW_MAX_SIDE, PREVIEW_MAX_SIDE),
                     Image.Resampling.LANCZOS,

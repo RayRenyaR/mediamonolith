@@ -18,14 +18,24 @@ from core.base_tool import (
     ToolResult,
 )
 from core.file_manager import OutputResolver
+# importa el conjunto centralizado de imagenes y habilita heic/heif si pillow_heif existe
+from core.formats import IMAGE_EXTENSIONS, register_pillow_heif
+
+# registra el decodificador heif en pillow de forma silenciosa al cargar la herramienta
+register_pillow_heif()
 
 
-def _has_transparency(img: Image.Image) -> bool:
-    if img.mode in ("RGBA", "LA", "PA"):
-        return True
-    if img.mode == "P" and "transparency" in img.info:
-        return True
-    return False
+# modos de imagen que se normalizan a rgba antes de guardar en png
+_FORCE_RGBA_MODES = frozenset({"CMYK", "P", "PA", "LA", "1", "RGBA"})
+
+
+def _prepare_for_png(img: Image.Image) -> Image.Image:
+    """convierte modos especiales o con transparencia a rgba antes de exportar a png."""
+    if img.mode in _FORCE_RGBA_MODES or "transparency" in img.info:
+        return img.convert("RGBA")
+    if img.mode in ("RGB", "L"):
+        return img.copy()
+    return img.convert("RGBA")
 
 
 class ImgToPngTool(BaseTool):
@@ -35,7 +45,8 @@ class ImgToPngTool(BaseTool):
     )
     category = ToolCategory.IMAGE
     mode = ToolMode.PER_FILE
-    accepted_extensions = (".webp", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".gif")
+    # acepta todas las extensiones de imagen centralizadas en core/formats.py
+    accepted_extensions = IMAGE_EXTENSIONS
     parameters = (
         ParamSpec(
             key="compress_level",
@@ -81,13 +92,9 @@ class ImgToPngTool(BaseTool):
             try:
                 with output_resolver.output_for(src, ".png", suffix="_png") as target:
                     with Image.open(src) as raw_img:
+                        # corrige orientacion exif y normaliza modos cmyk, p, la o 1 a rgba limpio
                         img = ImageOps.exif_transpose(raw_img)
-                        if _has_transparency(img):
-                            converted = img.convert("RGBA")
-                        elif img.mode in ("RGB", "L"):
-                            converted = img.copy()
-                        else:
-                            converted = img.convert("RGB")
+                        converted = _prepare_for_png(img)
                         converted.save(
                             target.work_path,
                             format="PNG",
